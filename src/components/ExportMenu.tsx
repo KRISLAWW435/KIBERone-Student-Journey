@@ -17,11 +17,13 @@ import {
   exportHtmlEbook,
   exportPngPages,
   exportSinglePagePdf,
+  PdfExportContext,
   runPreflightChecks,
 } from '../utils/exportService';
 
 interface ExportMenuProps {
   doc: JournalDocument;
+  pdfContext?: PdfExportContext;
   getPageElements: () => { page1: HTMLElement | null; page2: HTMLElement | null };
   onPrint?: () => void;
   onExportSuccess?: () => void;
@@ -29,6 +31,7 @@ interface ExportMenuProps {
 
 export function ExportMenu({
   doc,
+  pdfContext,
   getPageElements,
   onPrint,
   onExportSuccess,
@@ -157,7 +160,7 @@ export function ExportMenu({
               disabled={Boolean(busyLabel)}
               onClick={() =>
                 runExport('PDF (2 стр.)...', (p1, p2) =>
-                  exportFullPdf(p1, p2, doc.resident.fullName)
+                  exportFullPdf(p1, p2, doc.resident.fullName, doc, pdfContext)
                 )
               }
               className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg hover:bg-zinc-50 text-left transition-colors"
@@ -178,7 +181,13 @@ export function ExportMenu({
               disabled={Boolean(busyLabel)}
               onClick={() =>
                 runExport('Стр. 1 PDF...', (p1) =>
-                  exportSinglePagePdf(p1, 1, doc.resident.fullName)
+                  exportSinglePagePdf(
+                    p1,
+                    1,
+                    doc.resident.fullName,
+                    doc,
+                    pdfContext
+                  )
                 )
               }
               className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg hover:bg-zinc-50 text-left transition-colors"
@@ -199,7 +208,13 @@ export function ExportMenu({
               disabled={Boolean(busyLabel)}
               onClick={() =>
                 runExport('Стр. 2 PDF...', (_p1, p2) =>
-                  exportSinglePagePdf(p2, 2, doc.resident.fullName)
+                  exportSinglePagePdf(
+                    p2,
+                    2,
+                    doc.resident.fullName,
+                    doc,
+                    pdfContext
+                  )
                 )
               }
               className="w-full flex items-start gap-2.5 px-3 py-2 rounded-lg hover:bg-zinc-50 text-left transition-colors"

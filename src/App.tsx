@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { WorkspaceTab } from './components/AppHeader';
+import { BackupRestoreModal } from './components/BackupRestoreModal';
 import { MediaLibraryModal } from './components/MediaLibraryModal';
 import { JournalPageOne } from './components/journal/JournalPageOne';
 import { JournalPageTwo } from './components/journal/JournalPageTwo';
@@ -126,6 +127,7 @@ export default function App() {
     useState<BulkDesignUndoState | null>(null);
   const [loading, setLoading] = useState(true);
   const [toast, setToast] = useState<string | null>(null);
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   // Onboarding Welcome, Help Center & Interactive Tour state (localStorage persisted, zero data mutation)
   const [onboardingPhase, setOnboardingPhase] = useState<
@@ -1013,9 +1015,20 @@ export default function App() {
         );
 
         if (exportPage1Ref.current && exportPage2Ref.current) {
+          const resident = groupRes.find(
+            (r) => r.id === doc.residentId || r.journalId === doc.id
+          );
+          const branch = branches.find((b) => b.id === group.branchId);
           const bytes = await buildJournalPdfUint8Array(
             exportPage1Ref.current,
-            exportPage2Ref.current
+            exportPage2Ref.current,
+            doc,
+            {
+              group,
+              resident,
+              branch,
+              mediaAssets,
+            }
           );
           files.push({
             filename: formatJournalPdfFilename(
@@ -1405,6 +1418,7 @@ export default function App() {
             onBatchExportGroupZip={handleBatchExportGroupZip}
             batchProgress={batchProgress}
             openCreateGroupSignal={createGroupSignal}
+            onOpenBackup={() => setBackupModalOpen(true)}
             helpTrigger={
               <HelpMenuButton
                 onOpenHelpCenter={handleOpenHelpCenter}
@@ -1445,6 +1459,7 @@ export default function App() {
                 },
               })
             }
+            onOpenBackup={() => setBackupModalOpen(true)}
             helpTrigger={
               <HelpMenuButton
                 onOpenHelpCenter={handleOpenHelpCenter}
@@ -1467,6 +1482,7 @@ export default function App() {
             onOpenMediaLibrary={() =>
               setMediaModal({ open: true, category: 'all' })
             }
+            onOpenBackup={() => setBackupModalOpen(true)}
             helpTrigger={
               <HelpMenuButton
                 onOpenHelpCenter={handleOpenHelpCenter}
@@ -1535,6 +1551,7 @@ export default function App() {
                 },
               })
             }
+            onOpenBackup={() => setBackupModalOpen(true)}
             tourDirective={editorTourDirective}
             helpTrigger={
               <HelpMenuButton
@@ -1551,6 +1568,25 @@ export default function App() {
           <PreviewView
             doc={activeDoc}
             mediaAssets={mediaAssets}
+            pdfContext={(() => {
+              const grp =
+                groups.find((g) => g.id === activeDoc.groupId) ??
+                activeGroup ??
+                undefined;
+              const res = residents.find(
+                (r) =>
+                  r.id === activeDoc.residentId || r.journalId === activeDoc.id
+              );
+              const br = branches.find(
+                (b) => b.id === (grp?.branchId ?? res?.branchId)
+              );
+              return {
+                group: grp,
+                resident: res,
+                branch: br,
+                mediaAssets,
+              };
+            })()}
             onBackToEditor={() => {
               const targetGroupId = activeDoc.groupId || activeGroupId;
               if (targetGroupId) {
@@ -1570,6 +1606,7 @@ export default function App() {
             onExportSuccess={() =>
               handleUpdateJournalStatus(activeDoc.id, 'exported')
             }
+            onOpenBackup={() => setBackupModalOpen(true)}
             getExportPageElements={getExportPageElements}
             tourLayout={previewTourLayout}
             helpTrigger={
@@ -1584,6 +1621,24 @@ export default function App() {
           />
         )}
       </div>
+
+      {/* GLOBAL BACKUP, RESTORE & PDF IMPORT MODAL */}
+      {backupModalOpen && (
+        <BackupRestoreModal
+          counts={{
+            branches: branches.length,
+            groups: groups.length,
+            residents: residents.length,
+            journals: journals.length,
+            templates: templates.filter((t) => !t.isBuiltIn).length,
+            media: mediaAssets.filter((m) => !m.isBuiltIn).length,
+          }}
+          onCreateBackup={handleExportAllBackup}
+          onExecuteImport={handleExecuteBackupImport}
+          onRollbackSafetyBackup={handleRollbackSafetyBackup}
+          onClose={() => setBackupModalOpen(false)}
+        />
+      )}
 
       {/* HELP CENTER MODAL */}
       {helpCenterOpen && (

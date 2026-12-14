@@ -10,6 +10,7 @@ import {
   MapPin,
   Plus,
   Search,
+  ShieldCheck,
   Trash2,
   UserMinus,
   UserPlus,
@@ -77,6 +78,7 @@ interface HomeViewProps {
     groupId?: string;
   } | null;
   openCreateGroupSignal?: number;
+  onOpenBackup?: () => void;
   helpTrigger?: React.ReactNode;
 }
 
@@ -118,6 +120,7 @@ export function HomeView({
   onBatchExportGroupZip,
   batchProgress,
   openCreateGroupSignal = 0,
+  onOpenBackup,
   helpTrigger,
 }: HomeViewProps) {
   const [branchFilter, setBranchFilter] = useState<string>('all');
@@ -205,6 +208,14 @@ export function HomeView({
     return journals.find((j) => j.residentId === res.id);
   };
 
+  const openBackup = () => {
+    if (onOpenBackup) {
+      onOpenBackup();
+    } else {
+      setSettingsOpen(true);
+    }
+  };
+
   return (
     <div className="min-h-screen bg-[#F6F6F3] text-[#18181B] flex flex-col">
       <AppHeader
@@ -212,11 +223,34 @@ export function HomeView({
         onNavigate={onNavigate}
         onCreateGroup={openCreateGroupModal}
         onOpenMediaLibrary={onOpenMediaLibrary}
-        onOpenSettings={() => setSettingsOpen(true)}
+        onOpenSettings={openBackup}
         helpTrigger={helpTrigger}
       />
 
-      <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 py-8 space-y-8">
+      <main className="flex-1 max-w-[1360px] w-full mx-auto px-6 py-8 space-y-6">
+        {/* MENTOR BACKUP & PDF RESTORE CALLOUT */}
+        <section className="rounded-2xl border border-amber-300/90 bg-amber-50/85 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-start sm:items-center gap-2.5 min-w-0">
+            <ShieldCheck className="w-5 h-5 text-amber-600 shrink-0 mt-0.5 sm:mt-0" />
+            <div className="text-xs text-amber-950 leading-relaxed">
+              <strong className="font-bold">Бэкап сохранения:</strong> все
+              группы и журналы хранятся в этом браузере. Сохраняйте копию в ZIP
+              для защиты и переноса на другой ПК — сюда же можно загрузить
+              готовый <strong>PDF-журнал</strong> или{' '}
+              <strong>ZIP-архив группы</strong>, чтобы продолжить
+              редактирование.
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={openBackup}
+            className="inline-flex items-center justify-center gap-1.5 px-3.5 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-xs font-bold transition-colors whitespace-nowrap shrink-0 shadow-2xs"
+          >
+            <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+            <span>Сохранить / загрузить PDF</span>
+          </button>
+        </section>
+
         {/* TOP FILTER BAR: BRANCHES + GROUP SEARCH */}
         <section className="space-y-4">
           <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">

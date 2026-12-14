@@ -103,6 +103,7 @@ interface ModulesLibraryViewProps {
     category: MediaCategory | 'all',
     onSelect: (url: string, asset?: MediaAsset) => void
   ) => void;
+  onOpenBackup?: () => void;
   helpTrigger?: React.ReactNode;
 }
 
@@ -144,6 +145,7 @@ export function ModulesLibraryView({
   onSaveGroupTemplate,
   onDeleteGroupTemplate,
   onOpenMediaPicker,
+  onOpenBackup,
   helpTrigger,
 }: ModulesLibraryViewProps) {
   const [subTab, setSubTab] = useState<CurriculumSubTab>('catalog');
@@ -410,6 +412,7 @@ export function ModulesLibraryView({
         onNavigate={onNavigate}
         onCreateGroup={onCreateGroup}
         onOpenMediaLibrary={onOpenMediaLibrary}
+        onOpenSettings={onOpenBackup}
         helpTrigger={helpTrigger}
       />
 

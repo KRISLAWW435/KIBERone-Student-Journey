@@ -24,6 +24,7 @@ interface TemplatesViewProps {
   onSaveTemplate: (tpl: JournalTemplate) => Promise<void>;
   onDeleteTemplate: (id: string) => Promise<void>;
   onOpenMediaLibrary: () => void;
+  onOpenBackup?: () => void;
   helpTrigger?: React.ReactNode;
 }
 
@@ -36,6 +37,7 @@ export function TemplatesView({
   onSaveTemplate,
   onDeleteTemplate,
   onOpenMediaLibrary,
+  onOpenBackup,
   helpTrigger,
 }: TemplatesViewProps) {
   const [selectedJournalId, setSelectedJournalId] = useState(
@@ -75,6 +77,7 @@ export function TemplatesView({
         onNavigate={onNavigate}
         onCreateGroup={onCreateGroup}
         onOpenMediaLibrary={onOpenMediaLibrary}
+        onOpenSettings={onOpenBackup}
         helpTrigger={helpTrigger}
       />
 

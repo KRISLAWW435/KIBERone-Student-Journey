@@ -19,6 +19,10 @@ import {
   SkillDefinition,
   StudentGroup,
 } from '../types/journal';
+import {
+  EmbeddedPdfJournalBundle,
+  extractEmbeddedPdfBundle,
+} from './pdfSourceCodec';
 
 export const BACKUP_FORMAT = 'kiberone-journey-backup' as const;
 export const BACKUP_FORMAT_VERSION = 1;
@@ -64,7 +68,7 @@ export interface BackupManifest {
 }
 
 export interface InspectedBackupArchive {
-  kind: 'zip' | 'json';
+  kind: 'zip' | 'json' | 'pdf' | 'pdf-zip';
   fileName: string;
   fileSizeBytes: number;
   backupVersion: number;
@@ -603,6 +607,113 @@ function assertValidRecordArray<T extends { id?: unknown }>(
   return value as T[];
 }
 
+function isPdfMagic(bytes: Uint8Array): boolean {
+  return (
+    bytes.length >= 5 &&
+    bytes[0] === 0x25 &&
+    bytes[1] === 0x50 &&
+    bytes[2] === 0x44 &&
+    bytes[3] === 0x46 &&
+    bytes[4] === 0x2d
+  );
+}
+
+function buildInspectedArchiveFromPdfBundles(
+  bundles: EmbeddedPdfJournalBundle[],
+  kind: 'pdf' | 'pdf-zip',
+  fileName: string,
+  fileSizeBytes: number
+): InspectedBackupArchive {
+  const branchMap = new Map<string, Branch>();
+  const groupMap = new Map<string, StudentGroup>();
+  const residentMap = new Map<string, ResidentRecord>();
+  const journalMap = new Map<string, JournalDocument>();
+  const mediaMap = new Map<string, MediaAsset>();
+  let latestExportedAt = '';
+
+  for (const bundle of bundles) {
+    if (bundle.exportedAt && bundle.exportedAt > latestExportedAt) {
+      latestExportedAt = bundle.exportedAt;
+    }
+    if (bundle.branch?.id) {
+      branchMap.set(bundle.branch.id, bundle.branch);
+    }
+    if (bundle.group?.id) {
+      groupMap.set(bundle.group.id, bundle.group);
+    }
+    if (bundle.resident?.id) {
+      residentMap.set(bundle.resident.id, bundle.resident);
+    } else if (bundle.journal.residentId && bundle.journal.groupId) {
+      const now = bundle.journal.updatedAt || new Date().toISOString();
+      const synthResident: ResidentRecord = {
+        id: bundle.journal.residentId,
+        groupId: bundle.journal.groupId,
+        fullName: bundle.journal.resident.fullName,
+        age: bundle.journal.resident.age,
+        ageCategory: bundle.journal.resident.ageCategory,
+        mentorName: bundle.journal.resident.mentorName,
+        branchId: bundle.group?.branchId || bundle.branch?.id || 'branch-1',
+        status: 'active',
+        journalId: bundle.journal.id,
+        createdAt: bundle.journal.createdAt || now,
+        updatedAt: now,
+      };
+      residentMap.set(synthResident.id, synthResident);
+    }
+    journalMap.set(bundle.journal.id, bundle.journal);
+    for (const asset of bundle.mediaAssets ?? []) {
+      if (asset?.id && !asset.isBuiltIn) {
+        mediaMap.set(asset.id, asset);
+      }
+    }
+  }
+
+  const branches = Array.from(branchMap.values());
+  const groups = Array.from(groupMap.values());
+  const residents = Array.from(residentMap.values());
+  const journals = Array.from(journalMap.values());
+  const media = Array.from(mediaMap.values());
+  const exportedAt = latestExportedAt || new Date().toISOString();
+
+  const payload: FullBackupPayload = {
+    version: BACKUP_SCHEMA_VERSION,
+    exportedAt,
+    branches,
+    groups,
+    residents,
+    journals,
+    moduleLibrary: [],
+    templates: [],
+    media,
+  };
+
+  return {
+    kind,
+    fileName,
+    fileSizeBytes,
+    backupVersion: BACKUP_FORMAT_VERSION,
+    schemaVersion: BACKUP_SCHEMA_VERSION,
+    exportedAt,
+    sourcePlatform: 'pdf',
+    counts: {
+      branches: branches.length,
+      groups: groups.length,
+      residents: residents.length,
+      journals: journals.length,
+      moduleLibrary: 0,
+      categories: 0,
+      skillsCatalog: 0,
+      groupTemplates: 0,
+      templates: 0,
+      media: media.length,
+      images: countUniqueDataImages(payload),
+      settingsKeys: 0,
+    },
+    payload,
+    settings: { localStorage: {} },
+  };
+}
+
 export async function inspectBackupFile(
   input: File | Blob | ArrayBuffer | Uint8Array,
   explicitFileName?: string
@@ -616,6 +727,21 @@ export async function inspectBackupFile(
     throw new Error('Выбранный файл резервной копии пуст.');
   }
 
+  if (isPdfMagic(bytes) || fileName.toLowerCase().endsWith('.pdf')) {
+    const bundle = await extractEmbeddedPdfBundle(bytes);
+    if (!bundle) {
+      throw new Error(
+        'В этом PDF-файле нет встроенных данных для редактирования (он был сохранён до обновления). Для переноса скачайте PDF или ZIP заново в обновлённой версии сайта, либо используйте файл резервной копии.'
+      );
+    }
+    return buildInspectedArchiveFromPdfBundles(
+      [bundle],
+      'pdf',
+      fileName,
+      fileSizeBytes
+    );
+  }
+
   const isZipMagic =
     bytes.length >= 4 &&
     bytes[0] === 0x50 &&
@@ -627,6 +753,48 @@ export async function inspectBackupFile(
   }
 
   return inspectLegacyJsonArchive(bytes, fileName, fileSizeBytes);
+}
+
+export async function inspectBackupFiles(
+  inputs: Array<File | Blob | ArrayBuffer | Uint8Array>
+): Promise<InspectedBackupArchive> {
+  if (inputs.length === 0) {
+    throw new Error('Выберите хотя бы один файл для загрузки.');
+  }
+  if (inputs.length === 1) {
+    return inspectBackupFile(inputs[0]);
+  }
+
+  const bundles: EmbeddedPdfJournalBundle[] = [];
+  let totalBytes = 0;
+
+  for (const input of inputs) {
+    const bytes = await readInputBytes(input);
+    totalBytes += bytes.byteLength;
+    const name = input instanceof File ? input.name : 'file';
+    if (!isPdfMagic(bytes) && !name.toLowerCase().endsWith('.pdf')) {
+      throw new Error(
+        'При выборе нескольких файлов одновременно поддерживаются только PDF-журналы. Для ZIP или JSON выберите один файл.'
+      );
+    }
+    const bundle = await extractEmbeddedPdfBundle(bytes);
+    if (bundle) {
+      bundles.push(bundle);
+    }
+  }
+
+  if (bundles.length === 0) {
+    throw new Error(
+      'В выбранных PDF-файлах нет встроенных данных для редактирования (они были сохранены до обновления).'
+    );
+  }
+
+  return buildInspectedArchiveFromPdfBundles(
+    bundles,
+    'pdf',
+    `${bundles.length} PDF-файлов`,
+    totalBytes
+  );
 }
 
 async function inspectZipArchive(
@@ -645,8 +813,33 @@ async function inspectZipArchive(
 
   const manifestFile = zip.file('manifest.json');
   if (!manifestFile) {
+    const pdfEntries = Object.values(zip.files).filter(
+      (f) => !f.dir && f.name.toLowerCase().endsWith('.pdf')
+    );
+    if (pdfEntries.length > 0) {
+      const bundles: EmbeddedPdfJournalBundle[] = [];
+      for (const entry of pdfEntries) {
+        const pdfBytes = await entry.async('uint8array');
+        const extracted = await extractEmbeddedPdfBundle(pdfBytes);
+        if (extracted) {
+          bundles.push(extracted);
+        }
+      }
+      if (bundles.length > 0) {
+        return buildInspectedArchiveFromPdfBundles(
+          bundles,
+          'pdf-zip',
+          fileName,
+          fileSizeBytes
+        );
+      }
+      throw new Error(
+        'В этом ZIP-архиве находятся PDF-файлы без встроенных данных для восстановления (созданы до обновления). Пересохраните архив в обновлённой версии сайта или используйте файл резервной копии.'
+      );
+    }
+
     throw new Error(
-      'В архиве отсутствует manifest.json. Это не резервная копия KIBERone Student Journey.'
+      'В архиве отсутствует manifest.json или PDF-журналы со встроенными данными. Это не файл KIBERone Student Journey.'
     );
   }
 

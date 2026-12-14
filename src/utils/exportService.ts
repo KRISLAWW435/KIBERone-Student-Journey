@@ -2,6 +2,14 @@ import { toPng } from 'html-to-image';
 import { jsPDF } from 'jspdf';
 import JSZip from 'jszip';
 import { JournalDocument } from '../types/journal';
+import {
+  buildEmbeddedPdfBundle,
+  encodeEmbeddedPdfBundle,
+  PDF_SOURCE_XML_NAMESPACE,
+  PdfExportContext,
+} from './pdfSourceCodec';
+
+export type { PdfExportContext } from './pdfSourceCodec';
 
 export interface PreflightIssue {
   id: string;
@@ -319,9 +327,26 @@ async function renderNodeToPng(node: HTMLElement): Promise<string> {
   });
 }
 
+async function attachEmbeddedBundleToPdf(
+  pdf: jsPDF,
+  sourceDoc?: JournalDocument,
+  context?: PdfExportContext
+): Promise<void> {
+  if (!sourceDoc) return;
+  try {
+    const bundle = buildEmbeddedPdfBundle(sourceDoc, context);
+    const encoded = await encodeEmbeddedPdfBundle(bundle);
+    pdf.addMetadata(encoded, PDF_SOURCE_XML_NAMESPACE);
+  } catch {
+    // Non-fatal fallback: keep PDF export working even if metadata encoding fails
+  }
+}
+
 export async function buildJournalPdfUint8Array(
   page1El: HTMLElement,
-  page2El: HTMLElement
+  page2El: HTMLElement,
+  sourceDoc?: JournalDocument,
+  context?: PdfExportContext
 ): Promise<Uint8Array> {
   const [img1, img2] = await Promise.all([
     renderNodeToPng(page1El),
@@ -338,6 +363,7 @@ export async function buildJournalPdfUint8Array(
   pdf.addImage(img1, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
   pdf.addPage('a4', 'portrait');
   pdf.addImage(img2, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+  await attachEmbeddedBundleToPdf(pdf, sourceDoc, context);
 
   const ab = pdf.output('arraybuffer');
   return new Uint8Array(ab);
@@ -346,9 +372,16 @@ export async function buildJournalPdfUint8Array(
 export async function exportFullPdf(
   page1El: HTMLElement,
   page2El: HTMLElement,
-  studentName: string
+  studentName: string,
+  sourceDoc?: JournalDocument,
+  context?: PdfExportContext
 ): Promise<void> {
-  const bytes = await buildJournalPdfUint8Array(page1El, page2El);
+  const bytes = await buildJournalPdfUint8Array(
+    page1El,
+    page2El,
+    sourceDoc,
+    context
+  );
   const blob = new Blob([bytes.slice()], { type: 'application/pdf' });
   const url = URL.createObjectURL(blob);
   triggerDownload(url, `kiberone-journal-${sanitizeFilename(studentName)}.pdf`);
@@ -375,7 +408,9 @@ export async function exportGroupZipPdf(
 export async function exportSinglePagePdf(
   pageEl: HTMLElement,
   pageNumber: 1 | 2,
-  studentName: string
+  studentName: string,
+  sourceDoc?: JournalDocument,
+  context?: PdfExportContext
 ): Promise<void> {
   const img = await renderNodeToPng(pageEl);
   const pdf = new jsPDF({
@@ -385,6 +420,7 @@ export async function exportSinglePagePdf(
     compress: true,
   });
   pdf.addImage(img, 'PNG', 0, 0, 210, 297, undefined, 'FAST');
+  await attachEmbeddedBundleToPdf(pdf, sourceDoc, context);
   pdf.save(
     `kiberone-journal-${sanitizeFilename(studentName)}-page-${pageNumber}.pdf`
   );

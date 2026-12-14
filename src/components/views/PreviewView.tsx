@@ -1,8 +1,9 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ArrowLeft, Edit3, Maximize, Minimize } from 'lucide-react';
+import { ArrowLeft, Edit3, Maximize, Minimize, ShieldCheck } from 'lucide-react';
 import { ASSETS } from '../../data/presets';
 import { resolveAssetUrl } from '../../utils/assetUrl';
 import { JournalDocument, MediaAsset } from '../../types/journal';
+import { PdfExportContext } from '../../utils/exportService';
 import { ExportMenu } from '../ExportMenu';
 import {
   A4_PAGE_HEIGHT,
@@ -16,10 +17,12 @@ import { JournalPageTwo } from '../journal/JournalPageTwo';
 interface PreviewViewProps {
   doc: JournalDocument;
   mediaAssets?: MediaAsset[];
+  pdfContext?: PdfExportContext;
   onBackToEditor: () => void;
   onBackHome: () => void;
   onPrint: () => void;
   onExportSuccess?: () => void;
+  onOpenBackup?: () => void;
   getExportPageElements: () => {
     page1: HTMLElement | null;
     page2: HTMLElement | null;
@@ -33,10 +36,12 @@ type PreviewLayout = 'spread' | 'page1' | 'page2';
 export function PreviewView({
   doc,
   mediaAssets,
+  pdfContext,
   onBackToEditor,
   onBackHome,
   onPrint,
   onExportSuccess,
+  onOpenBackup,
   getExportPageElements,
   helpTrigger,
   tourLayout,
@@ -203,10 +208,25 @@ export function PreviewView({
             <span>Редактировать</span>
           </button>
 
+          {onOpenBackup && (
+            <button
+              type="button"
+              data-tour-id="backup-trigger"
+              aria-label="Бэкап"
+              onClick={onOpenBackup}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg border border-amber-400/70 bg-amber-500/20 hover:bg-amber-500/30 text-amber-100 text-xs font-bold transition-colors whitespace-nowrap shrink-0"
+              title="Сохранить резервную копию базы или восстановить из ZIP / PDF"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span>Бэкап сохранения</span>
+            </button>
+          )}
+
           {helpTrigger}
 
           <ExportMenu
             doc={doc}
+            pdfContext={pdfContext}
             getPageElements={getExportPageElements}
             onPrint={onPrint}
             onExportSuccess={onExportSuccess}

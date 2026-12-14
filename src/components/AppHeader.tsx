@@ -4,7 +4,7 @@ import {
   Image as ImageIcon,
   LayoutTemplate,
   Plus,
-  Settings,
+  ShieldCheck,
   Users,
 } from 'lucide-react';
 import { ASSETS } from '../data/presets';
@@ -100,12 +100,13 @@ export function AppHeader({
           <button
             type="button"
             data-tour-id="backup-trigger"
+            aria-label="Бэкап"
             onClick={onOpenSettings}
-            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border border-zinc-200 bg-white hover:bg-zinc-50 text-xs font-medium text-zinc-700 transition-colors whitespace-nowrap shrink-0"
-            title="Настройки и резервное копирование"
+            className="inline-flex items-center gap-1.5 px-3 py-2 rounded-lg border-2 border-amber-400 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-950 shadow-2xs transition-colors whitespace-nowrap shrink-0"
+            title="Сохранить резервную копию базы или восстановить из ZIP / PDF"
           >
-            <Settings className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">Бэкап</span>
+            <ShieldCheck className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>Бэкап сохранения</span>
           </button>
         )}
 

@@ -27,7 +27,7 @@ import {
 import {
   formatStorageBytes,
   getStorageStatus,
-  inspectBackupFile,
+  inspectBackupFiles,
   InspectedBackupArchive,
   requestPersistentStorage,
   StorageStatusInfo,
@@ -91,9 +91,17 @@ function formatDateTime(iso?: string): string {
 }
 
 function formatSourceOrigin(platform: string): string {
+  if (platform === 'pdf') return 'из сохранённого PDF-файла';
   return platform === 'electron'
     ? 'из программы на другом компьютере'
     : 'с другого компьютера (через сайт)';
+}
+
+function formatArchiveKindLabel(inspected: InspectedBackupArchive): string {
+  if (inspected.kind === 'pdf') return 'PDF-журнал со встроенными данными';
+  if (inspected.kind === 'pdf-zip') return 'ZIP-архив с PDF-журналами';
+  if (inspected.kind === 'zip') return `ZIP-архив v${inspected.backupVersion}`;
+  return 'Резервная копия JSON';
 }
 
 export function BackupRestoreModal({
@@ -193,16 +201,23 @@ export function BackupRestoreModal({
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
+    const files = e.target.files ? Array.from(e.target.files) : [];
     e.target.value = '';
-    if (!file) return;
+    if (files.length === 0) return;
 
     setErrorMessage(null);
     setInspecting(true);
     try {
-      const inspected = await inspectBackupFile(file);
+      const inspected = await inspectBackupFiles(files);
+      const effectiveMode: UiImportMode =
+        inspected.kind === 'pdf' || inspected.kind === 'pdf-zip'
+          ? 'merge'
+          : selectedMode;
+      if (effectiveMode !== selectedMode) {
+        setSelectedMode(effectiveMode);
+      }
       setInspectedArchive(inspected);
-      const nextAnalysis = await analyzeBackupImport(inspected, selectedMode);
+      const nextAnalysis = await analyzeBackupImport(inspected, effectiveMode);
       setAnalysis(nextAnalysis);
       const initialChoices: Record<string, ConflictResolutionChoice> = {};
       for (const c of nextAnalysis.conflicts) {
@@ -421,50 +436,57 @@ export function BackupRestoreModal({
                   {inspectedArchive.fileName}
                 </div>
                 <div className="text-[11px] text-zinc-600 mt-0.5">
-                  {inspectedArchive.kind === 'zip'
-                    ? `ZIP-архив v${inspectedArchive.backupVersion}`
-                    : 'Резервная копия JSON'}{' '}
-                  · получено {formatSourceOrigin(inspectedArchive.sourcePlatform)} ·{' '}
+                  {formatArchiveKindLabel(inspectedArchive)} · получено{' '}
+                  {formatSourceOrigin(inspectedArchive.sourcePlatform)} ·{' '}
                   {formatDateTime(inspectedArchive.exportedAt)}
                 </div>
               </div>
             </div>
 
-            {/* Two-mode Switcher right in preview */}
-            <div className="space-y-1.5">
-              <div className="text-[11px] font-semibold text-zinc-700">
-                Как загрузить данные из файла
+            {/* Two-mode Switcher right in preview (PDF/PDF-ZIP always uses safe merge) */}
+            {inspectedArchive.kind === 'pdf' ||
+            inspectedArchive.kind === 'pdf-zip' ? (
+              <div className="rounded-xl border border-[#99F6E4] bg-[#F0FDFA] px-3 py-2.5 text-[11px] text-[#0F766E]">
+                <strong>Режим загрузки из PDF:</strong> восстановленные ученики и
+                группы добавятся или обновятся в вашей текущей базе, а все остальные
+                группы на этом компьютере останутся без изменений.
               </div>
-              <div
-                className="grid grid-cols-1 sm:grid-cols-2 gap-2"
-                role="radiogroup"
-                aria-label="Выбор действия при загрузке"
-              >
-                {IMPORT_MODE_OPTIONS.map((opt) => {
-                  const active = selectedMode === opt.id;
-                  return (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      role="radio"
-                      aria-checked={active}
-                      disabled={inspecting || applying}
-                      onClick={() => void handleModeChange(opt.id)}
-                      className={`text-left p-2.5 rounded-xl border transition-colors ${
-                        active
-                          ? 'bg-white border-[#0D9488] ring-2 ring-[#0D9488]/15'
-                          : 'bg-white/70 border-zinc-200 hover:bg-white'
-                      }`}
-                    >
-                      <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
-                        {opt.icon}
-                        <span>{opt.label}</span>
-                      </div>
-                    </button>
-                  );
-                })}
+            ) : (
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-semibold text-zinc-700">
+                  Как загрузить данные из файла
+                </div>
+                <div
+                  className="grid grid-cols-1 sm:grid-cols-2 gap-2"
+                  role="radiogroup"
+                  aria-label="Выбор действия при загрузке"
+                >
+                  {IMPORT_MODE_OPTIONS.map((opt) => {
+                    const active = selectedMode === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        role="radio"
+                        aria-checked={active}
+                        disabled={inspecting || applying}
+                        onClick={() => void handleModeChange(opt.id)}
+                        className={`text-left p-2.5 rounded-xl border transition-colors ${
+                          active
+                            ? 'bg-white border-[#0D9488] ring-2 ring-[#0D9488]/15'
+                            : 'bg-white/70 border-zinc-200 hover:bg-white'
+                        }`}
+                      >
+                        <div className="flex items-center gap-1.5 text-xs font-bold text-zinc-900">
+                          {opt.icon}
+                          <span>{opt.label}</span>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
-            </div>
+            )}
 
             {/* Preview Counters: New / Updated / Unchanged / Conflicts */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
@@ -732,14 +754,30 @@ export function BackupRestoreModal({
           </section>
         ) : (
           <>
+            {/* Mentor-friendly explanation of how backup & PDF restore work */}
+            <div className="rounded-xl border border-amber-200 bg-amber-50/70 px-3.5 py-2.5 text-[11px] text-amber-950 leading-relaxed space-y-1">
+              <div className="font-bold text-amber-900">
+                Зачем нужен «Бэкап сохранения» и как это работает
+              </div>
+              <p>
+                Все журналы сохраняются в памяти этого браузера. Чтобы{' '}
+                <strong>не потерять работу</strong> или{' '}
+                <strong>перенести группы на другой компьютер</strong>, нажмите{' '}
+                «Создать резервную копию» — скачается один ZIP-файл. Сюда же
+                можно загрузить готовый <strong>PDF-журнал</strong> или{' '}
+                <strong>ZIP-архив группы</strong> (из новых выгрузок), чтобы
+                восстановить учеников и продолжить редактирование.
+              </p>
+            </div>
+
             {/* Export current data */}
             <div className="space-y-2.5">
               <div className="flex items-center gap-1.5 text-xs font-semibold text-zinc-800">
                 <Database className="w-3.5 h-3.5 text-[#0D9488]" />
-                <span>Сохранить копию данных</span>
+                <span>Сохранить копию всех данных (рекомендуется после работы)</span>
               </div>
               <p className="text-xs text-zinc-600 leading-relaxed">
-                Соберёт в один файл все локации ({counts.branches}), группы (
+                Соберёт в один ZIP-файл все локации ({counts.branches}), группы (
                 {counts.groups}), учеников ({counts.residents}), журналы (
                 {counts.journals}), шаблоны ({counts.templates}), загруженные
                 фотографии ({counts.media}) и настройки.
@@ -766,8 +804,13 @@ export function BackupRestoreModal({
 
             {/* 2 Clear Import Modes + File Picker */}
             <div className="pt-3 border-t border-zinc-200 space-y-3">
-              <div className="text-xs font-semibold text-zinc-800">
-                Загрузить данные из копии
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-zinc-800">
+                  Загрузить данные из копии, PDF-журнала или ZIP-архива группы
+                </span>
+                <span className="text-[10px] font-medium px-2 py-0.5 rounded bg-[#F0FDFA] text-[#0F766E] border border-[#99F6E4]">
+                  Поддерживает ZIP, PDF и JSON
+                </span>
               </div>
 
               <div
@@ -825,13 +868,16 @@ export function BackupRestoreModal({
                   <Upload className="w-4 h-4" />
                 )}
                 <span>
-                  {inspecting ? 'Проверка файла...' : 'Восстановить из копии'}
+                  {inspecting
+                    ? 'Проверка файла...'
+                    : 'Восстановить из копии или PDF'}
                 </span>
               </button>
               <input
                 ref={fileInputRef}
                 type="file"
-                accept=".zip,application/zip,application/x-zip-compressed,.json,application/json"
+                multiple
+                accept=".zip,.pdf,application/zip,application/x-zip-compressed,application/pdf,.json,application/json"
                 className="hidden"
                 onChange={handleFileChange}
               />

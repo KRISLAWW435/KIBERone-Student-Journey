@@ -32,6 +32,7 @@ import {
   Redo2,
   RotateCcw,
   Search,
+  ShieldCheck,
   SlidersHorizontal,
   Smile,
   Sparkles,
@@ -248,6 +249,7 @@ interface GroupEditorViewProps {
     category: MediaCategory | 'all',
     onSelect: (url: string, asset?: MediaAsset) => void
   ) => void;
+  onOpenBackup?: () => void;
   helpTrigger?: React.ReactNode;
   tourDirective?: EditorTourDirective | null;
 }
@@ -298,6 +300,7 @@ export function GroupEditorView({
   onBatchExportGroupZip,
   getExportPageElements,
   onOpenMediaPicker,
+  onOpenBackup,
   helpTrigger,
   tourDirective,
 }: GroupEditorViewProps) {
@@ -2817,6 +2820,12 @@ export function GroupEditorView({
 
               <ExportMenu
                 doc={activeDoc}
+                pdfContext={{
+                  group,
+                  resident: selectedStudent ?? undefined,
+                  branch,
+                  mediaAssets,
+                }}
                 getPageElements={getExportPageElements}
                 onPrint={onPrint}
                 onExportSuccess={() => onExportSuccess?.(activeDoc.id)}
@@ -2842,6 +2851,20 @@ export function GroupEditorView({
                 : 'Выгрузить готовые (ZIP)'}
             </span>
           </button>
+
+          {onOpenBackup && (
+            <button
+              type="button"
+              data-tour-id="backup-trigger"
+              aria-label="Бэкап"
+              onClick={onOpenBackup}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border-2 border-amber-400 bg-amber-50 hover:bg-amber-100 text-xs font-bold text-amber-950 shadow-2xs transition-colors whitespace-nowrap shrink-0"
+              title="Сохранить резервную копию базы или восстановить из ZIP / PDF"
+            >
+              <ShieldCheck className="w-3.5 h-3.5 text-amber-600 shrink-0" />
+              <span className="hidden sm:inline">Бэкап сохранения</span>
+            </button>
+          )}
 
           {helpTrigger}
         </div>
