@@ -3,7 +3,9 @@ import {
   exportFullBackupPayload,
   FullBackupPayload,
   mergeIntoStoresFromBackup,
+  normalizeJournal,
   replaceAllStoresFromBackup,
+  WORKSPACE_SEEDED_STORAGE_KEY,
 } from '../db/storage';
 import {
   Branch,
@@ -120,13 +122,16 @@ export function clearLastAutoSafetyBackup(): void {
 
 const SAMPLE_JOURNAL_BASELINES: Record<string, SyncBaselineEntry> =
   Object.fromEntries(
-    SAMPLE_JOURNALS.map((j) => [
-      `journal:${j.id}`,
-      {
-        updatedAt: j.updatedAt,
-        hash: hashJournalCanonical(j),
-      },
-    ])
+    SAMPLE_JOURNALS.map((raw) => {
+      const normalized = normalizeJournal(raw);
+      return [
+        `journal:${normalized.id}`,
+        {
+          updatedAt: normalized.updatedAt,
+          hash: hashJournalCanonical(normalized),
+        },
+      ];
+    })
   );
 
 const DATA_IMAGE_RE = /^data:image\/[a-zA-Z0-9.+-]+;base64,/i;
@@ -765,6 +770,7 @@ export async function analyzeBackupImport(
     )) {
       if (
         key !== SYNC_BASELINE_STORAGE_KEY &&
+        key !== WORKSPACE_SEEDED_STORAGE_KEY &&
         !(key in localSettings.localStorage)
       ) {
         newLocalStorageEntries[key] = val;

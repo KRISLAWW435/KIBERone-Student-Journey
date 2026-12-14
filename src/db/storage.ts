@@ -39,6 +39,8 @@ import {
 const DB_NAME = 'kiberone_student_journey_db';
 const DB_VERSION = 7;
 
+export const WORKSPACE_SEEDED_STORAGE_KEY = 'kiberone_workspace_seeded_v1';
+
 const STORE_JOURNALS = 'journals';
 const STORE_MEDIA = 'media';
 const STORE_BRANCHES = 'branches';
@@ -49,6 +51,32 @@ const STORE_TEMPLATES = 'templates';
 const STORE_SKILL_LIBRARY = 'skillsLibrary';
 const STORE_MODULE_CATEGORIES = 'moduleCategories';
 const STORE_GROUP_TEMPLATES = 'groupTemplates';
+
+let workspaceSeededInMemory = false;
+let initialSeedPromise: Promise<void> | null = null;
+
+function isWorkspaceSeeded(): boolean {
+  if (workspaceSeededInMemory) return true;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      return window.localStorage.getItem(WORKSPACE_SEEDED_STORAGE_KEY) === '1';
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+  return false;
+}
+
+export function markWorkspaceSeeded(): void {
+  workspaceSeededInMemory = true;
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(WORKSPACE_SEEDED_STORAGE_KEY, '1');
+    }
+  } catch {
+    // Ignore storage access errors
+  }
+}
 
 function openDatabase(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
@@ -128,7 +156,7 @@ function stripLegacyQuarterText(value?: string): string {
   return value;
 }
 
-function normalizeJournal(doc: JournalDocument): JournalDocument {
+export function normalizeJournal(doc: JournalDocument): JournalDocument {
   const p1 = doc.page1;
   const hasConfirmed = Array.isArray(p1.confirmedSkills);
   const confirmedSkills = hasConfirmed
@@ -384,11 +412,56 @@ function normalizeBranch(branch: Branch): Branch {
   return branch;
 }
 
+async function ensureInitialWorkspaceSeeded(): Promise<void> {
+  if (isWorkspaceSeeded()) return;
+  if (initialSeedPromise) return initialSeedPromise;
+
+  initialSeedPromise = (async () => {
+    try {
+      const [groups, residents, journals, branches] = await Promise.all([
+        readStore<StudentGroup>(STORE_GROUPS),
+        readStore<ResidentRecord>(STORE_RESIDENTS),
+        readStore<JournalDocument>(STORE_JOURNALS),
+        readStore<Branch>(STORE_BRANCHES),
+      ]);
+
+      const hasAnyUserData =
+        groups.length > 0 || residents.length > 0 || journals.length > 0;
+
+      if (hasAnyUserData) {
+        if (branches.length === 0) {
+          await Promise.all(
+            DEFAULT_BRANCHES.map((b) => putItem(STORE_BRANCHES, b))
+          );
+        }
+        markWorkspaceSeeded();
+        return;
+      }
+
+      if (branches.length === 0) {
+        await Promise.all(
+          DEFAULT_BRANCHES.map((b) => putItem(STORE_BRANCHES, b))
+        );
+      }
+      await Promise.all([
+        ...SAMPLE_GROUPS.map((g) => putItem(STORE_GROUPS, g)),
+        ...SAMPLE_RESIDENTS.map((r) => putItem(STORE_RESIDENTS, r)),
+        ...SAMPLE_JOURNALS.map((j) => putItem(STORE_JOURNALS, j)),
+      ]);
+      markWorkspaceSeeded();
+    } finally {
+      initialSeedPromise = null;
+    }
+  })();
+
+  return initialSeedPromise;
+}
+
 export async function getAllBranches(): Promise<Branch[]> {
+  await ensureInitialWorkspaceSeeded();
   const existing = await readStore<Branch>(STORE_BRANCHES);
   if (existing.length === 0) {
-    await Promise.all(DEFAULT_BRANCHES.map((b) => putItem(STORE_BRANCHES, b)));
-    return [...DEFAULT_BRANCHES];
+    return [];
   }
   const normalized = existing.map(normalizeBranch);
   const changed = normalized.filter(
@@ -401,20 +474,19 @@ export async function getAllBranches(): Promise<Branch[]> {
   return normalized.sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 
-export const saveBranch = (branch: Branch) => putItem(STORE_BRANCHES, branch);
-export const deleteBranch = (id: string) => deleteItem(STORE_BRANCHES, id);
+export const saveBranch = (branch: Branch) => {
+  markWorkspaceSeeded();
+  return putItem(STORE_BRANCHES, branch);
+};
+export const deleteBranch = (id: string) => {
+  markWorkspaceSeeded();
+  return deleteItem(STORE_BRANCHES, id);
+};
 
 // Journals
 export async function getAllJournals(): Promise<JournalDocument[]> {
+  await ensureInitialWorkspaceSeeded();
   const existing = await readStore<JournalDocument>(STORE_JOURNALS);
-  if (existing.length === 0) {
-    await Promise.all(SAMPLE_JOURNALS.map((j) => putItem(STORE_JOURNALS, j)));
-    return [...SAMPLE_JOURNALS]
-      .map(normalizeJournal)
-      .sort(
-        (a, b) => new Date(b.updatedAt).getTime() - new Date(a.updatedAt).getTime()
-      );
-  }
   return existing
     .map(normalizeJournal)
     .sort(
@@ -423,13 +495,17 @@ export async function getAllJournals(): Promise<JournalDocument[]> {
 }
 
 export const saveJournal = (doc: JournalDocument) => {
+  markWorkspaceSeeded();
   const stamped: JournalDocument = {
     ...doc,
     completionProgress: computeJournalProgress(doc),
   };
   return putItem(STORE_JOURNALS, stamped);
 };
-export const deleteJournal = (id: string) => deleteItem(STORE_JOURNALS, id);
+export const deleteJournal = (id: string) => {
+  markWorkspaceSeeded();
+  return deleteItem(STORE_JOURNALS, id);
+};
 
 // Media
 export async function getAllMediaAssets(): Promise<MediaAsset[]> {
@@ -447,11 +523,8 @@ export const deleteMediaAsset = (id: string) => deleteItem(STORE_MEDIA, id);
 
 // Groups
 export async function getAllGroups(): Promise<StudentGroup[]> {
+  await ensureInitialWorkspaceSeeded();
   const existing = await readStore<StudentGroup>(STORE_GROUPS);
-  if (existing.length === 0) {
-    await Promise.all(SAMPLE_GROUPS.map((g) => putItem(STORE_GROUPS, g)));
-    return [...SAMPLE_GROUPS];
-  }
   return existing
     .map(normalizeGroup)
     .sort(
@@ -459,23 +532,94 @@ export async function getAllGroups(): Promise<StudentGroup[]> {
     );
 }
 
-export const saveGroup = (group: StudentGroup) => putItem(STORE_GROUPS, group);
-export const deleteGroup = (id: string) => deleteItem(STORE_GROUPS, id);
+export const saveGroup = (group: StudentGroup) => {
+  markWorkspaceSeeded();
+  return putItem(STORE_GROUPS, group);
+};
+export const deleteGroup = (id: string) => {
+  markWorkspaceSeeded();
+  return deleteItem(STORE_GROUPS, id);
+};
+
+export async function deleteGroupCascade(groupId: string): Promise<{
+  deletedResidentIds: string[];
+  deletedJournalIds: string[];
+}> {
+  markWorkspaceSeeded();
+  const [allResidents, allJournals] = await Promise.all([
+    readStore<ResidentRecord>(STORE_RESIDENTS),
+    readStore<JournalDocument>(STORE_JOURNALS),
+  ]);
+
+  const matchingResidents = allResidents.filter((r) => r.groupId === groupId);
+  const deletedResidentIds = matchingResidents.map((r) => r.id);
+  const resIdSet = new Set(deletedResidentIds);
+  const linkedJournalIdSet = new Set(
+    matchingResidents
+      .map((r) => r.journalId)
+      .filter((id): id is string => Boolean(id))
+  );
+
+  const deletedJournalIds = allJournals
+    .filter(
+      (j) =>
+        j.groupId === groupId ||
+        (j.residentId ? resIdSet.has(j.residentId) : false) ||
+        linkedJournalIdSet.has(j.id)
+    )
+    .map((j) => j.id);
+
+  await Promise.all([
+    deleteItem(STORE_GROUPS, groupId),
+    ...deletedResidentIds.map((id) => deleteItem(STORE_RESIDENTS, id)),
+    ...deletedJournalIds.map((id) => deleteItem(STORE_JOURNALS, id)),
+  ]);
+
+  return { deletedResidentIds, deletedJournalIds };
+}
 
 // Residents
 export async function getAllResidents(): Promise<ResidentRecord[]> {
+  await ensureInitialWorkspaceSeeded();
   const existing = await readStore<ResidentRecord>(STORE_RESIDENTS);
-  if (existing.length === 0) {
-    await Promise.all(SAMPLE_RESIDENTS.map((r) => putItem(STORE_RESIDENTS, r)));
-    return [...SAMPLE_RESIDENTS];
-  }
   return existing
     .map(normalizeResident)
     .sort((a, b) => a.fullName.localeCompare(b.fullName, 'ru'));
 }
 
-export const saveResident = (res: ResidentRecord) => putItem(STORE_RESIDENTS, res);
-export const deleteResident = (id: string) => deleteItem(STORE_RESIDENTS, id);
+export const saveResident = (res: ResidentRecord) => {
+  markWorkspaceSeeded();
+  return putItem(STORE_RESIDENTS, res);
+};
+export const deleteResident = (id: string) => {
+  markWorkspaceSeeded();
+  return deleteItem(STORE_RESIDENTS, id);
+};
+
+export async function deleteResidentCascade(residentId: string): Promise<{
+  deletedJournalIds: string[];
+}> {
+  markWorkspaceSeeded();
+  const [allResidents, allJournals] = await Promise.all([
+    readStore<ResidentRecord>(STORE_RESIDENTS),
+    readStore<JournalDocument>(STORE_JOURNALS),
+  ]);
+  const target = allResidents.find((r) => r.id === residentId);
+  const deletedJournalIds = allJournals
+    .filter(
+      (j) =>
+        j.residentId === residentId ||
+        (target?.journalId ? j.id === target.journalId : false)
+    )
+    .map((j) => j.id);
+
+  await Promise.all([
+    deleteItem(STORE_RESIDENTS, residentId),
+    ...deletedJournalIds.map((id) => deleteItem(STORE_JOURNALS, id)),
+  ]);
+
+  return { deletedJournalIds };
+}
 
 // Module Library
 const LEGACY_V2_STUB_IDS = new Set([
@@ -843,6 +987,7 @@ const ALL_OBJECT_STORES = [
 ] as const;
 
 export async function clearAllDatabaseStores(): Promise<void> {
+  workspaceSeededInMemory = false;
   const db = await openDatabase();
   return new Promise((resolve, reject) => {
     const tx = db.transaction([...ALL_OBJECT_STORES], 'readwrite');
@@ -860,6 +1005,7 @@ export async function clearAllDatabaseStores(): Promise<void> {
 export async function replaceAllStoresFromBackup(
   payload: Partial<FullBackupPayload>
 ): Promise<{ journalsCount: number }> {
+  markWorkspaceSeeded();
   const db = await openDatabase();
   const journals = Array.isArray(payload.journals) ? payload.journals : [];
 
@@ -900,6 +1046,7 @@ export async function replaceAllStoresFromBackup(
 export async function mergeIntoStoresFromBackup(
   payload: Partial<FullBackupPayload>
 ): Promise<{ journalsCount: number }> {
+  markWorkspaceSeeded();
   const db = await openDatabase();
   const journals = Array.isArray(payload.journals) ? payload.journals : [];
 

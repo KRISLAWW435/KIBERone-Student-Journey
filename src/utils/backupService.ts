@@ -6,6 +6,7 @@ import {
   replaceAllStoresFromBackup,
   STORAGE_DB_NAME,
   STORAGE_DB_VERSION,
+  WORKSPACE_SEEDED_STORAGE_KEY,
 } from '../db/storage';
 import {
   Branch,
@@ -359,6 +360,21 @@ export function recordSyncBaselineFromPayload(
   saveSyncBaseline(next);
 }
 
+export function removeSyncBaselineKeys(keys: string[]): void {
+  if (keys.length === 0) return;
+  const current = loadSyncBaseline();
+  let changed = false;
+  for (const key of keys) {
+    if (key in current) {
+      delete current[key];
+      changed = true;
+    }
+  }
+  if (changed) {
+    saveSyncBaseline(current);
+  }
+}
+
 export function collectLocalStorageSettings(): BackupSettingsSnapshot {
   const localStorageData: Record<string, string> = {};
   if (typeof window === 'undefined' || !window.localStorage) {
@@ -367,7 +383,13 @@ export function collectLocalStorageSettings(): BackupSettingsSnapshot {
   try {
     for (let i = 0; i < window.localStorage.length; i++) {
       const key = window.localStorage.key(i);
-      if (!key || key === SYNC_BASELINE_STORAGE_KEY) continue;
+      if (
+        !key ||
+        key === SYNC_BASELINE_STORAGE_KEY ||
+        key === WORKSPACE_SEEDED_STORAGE_KEY
+      ) {
+        continue;
+      }
       if (key === ONBOARDING_STORAGE_KEY || key.startsWith('kiberone_')) {
         const val = window.localStorage.getItem(key);
         if (val !== null) {
@@ -394,6 +416,7 @@ export function restoreLocalStorageSettings(
       if (
         key &&
         key !== SYNC_BASELINE_STORAGE_KEY &&
+        key !== WORKSPACE_SEEDED_STORAGE_KEY &&
         (key === ONBOARDING_STORAGE_KEY || key.startsWith('kiberone_'))
       ) {
         keysToRemove.push(key);
@@ -403,7 +426,11 @@ export function restoreLocalStorageSettings(
       window.localStorage.removeItem(key);
     }
     for (const [key, value] of Object.entries(settings.localStorage || {})) {
-      if (key !== SYNC_BASELINE_STORAGE_KEY && typeof value === 'string') {
+      if (
+        key !== SYNC_BASELINE_STORAGE_KEY &&
+        key !== WORKSPACE_SEEDED_STORAGE_KEY &&
+        typeof value === 'string'
+      ) {
         window.localStorage.setItem(key, value);
       }
     }

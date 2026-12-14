@@ -29,12 +29,11 @@ import {
 import {
   deleteBranch,
   deleteCategory,
-  deleteGroup,
+  deleteGroupCascade,
   deleteGroupTemplate,
-  deleteJournal,
   deleteLibraryModule,
   deleteMediaAsset,
-  deleteResident,
+  deleteResidentCascade,
   deleteSkillDefinition,
   deleteTemplate,
   getAllBranches,
@@ -60,6 +59,7 @@ import {
 } from './db/storage';
 import {
   createBackupZipBlob,
+  removeSyncBaselineKeys,
   requestPersistentStorage,
 } from './utils/backupService';
 import {
@@ -613,26 +613,69 @@ export default function App() {
   };
 
   const handleDeleteGroup = async (groupId: string) => {
-    const groupResidents = residents.filter((r) => r.groupId === groupId);
-    const resIds = new Set(groupResidents.map((r) => r.id));
-    const groupJournals = journals.filter(
-      (j) => j.groupId === groupId || (j.residentId && resIds.has(j.residentId))
+    const stateResidents = residentsRef.current.filter(
+      (r) => r.groupId === groupId
+    );
+    const stateResIds = new Set(stateResidents.map((r) => r.id));
+    const stateLinkedJIds = new Set(
+      stateResidents
+        .map((r) => r.journalId)
+        .filter((id): id is string => Boolean(id))
+    );
+    const stateGroupJournals = journalsRef.current.filter(
+      (j) =>
+        j.groupId === groupId ||
+        (j.residentId && stateResIds.has(j.residentId)) ||
+        stateLinkedJIds.has(j.id)
     );
 
-    await Promise.all([
-      deleteGroup(groupId),
-      ...groupResidents.map((r) => deleteResident(r.id)),
-      ...groupJournals.map((j) => deleteJournal(j.id)),
+    // Prevent any pending debounced autosave from writing deleted journals back to IndexedDB
+    for (const j of stateGroupJournals) {
+      pendingSaveMapRef.current.delete(j.id);
+    }
+    if (pendingSaveMapRef.current.size === 0 && saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      setSaveState('saved');
+    }
+
+    const { deletedResidentIds, deletedJournalIds } =
+      await deleteGroupCascade(groupId);
+
+    const allDeletedResIds = new Set([
+      ...stateResIds,
+      ...deletedResidentIds,
+    ]);
+    const allDeletedJIds = new Set([
+      ...stateGroupJournals.map((j) => j.id),
+      ...deletedJournalIds,
     ]);
 
-    setGroups((prev) => prev.filter((g) => g.id !== groupId));
-    setResidents((prev) => prev.filter((r) => r.groupId !== groupId));
-    const deletedJIds = new Set(groupJournals.map((j) => j.id));
-    setJournals((prev) => prev.filter((j) => !deletedJIds.has(j.id)));
+    removeSyncBaselineKeys([
+      `group:${groupId}`,
+      ...Array.from(allDeletedResIds).map((id) => `resident:${id}`),
+      ...Array.from(allDeletedJIds).map((id) => `journal:${id}`),
+    ]);
 
+    const nextResidents = residentsRef.current.filter(
+      (r) => r.groupId !== groupId && !allDeletedResIds.has(r.id)
+    );
+    const nextJournals = journalsRef.current.filter(
+      (j) => !allDeletedJIds.has(j.id)
+    );
+    residentsRef.current = nextResidents;
+    journalsRef.current = nextJournals;
+
+    setGroups((prev) => prev.filter((g) => g.id !== groupId));
+    setResidents(nextResidents);
+    setJournals(nextJournals);
+
+    if (activeId && allDeletedJIds.has(activeId)) {
+      setActiveId(null);
+    }
     if (activeGroupId === groupId) {
       setActiveGroupId(null);
-      if (route === 'groupEditor') {
+      if (route === 'groupEditor' || route === 'preview') {
         setRoute('home');
       }
     }
@@ -805,18 +848,44 @@ export default function App() {
   };
 
   const handleDeleteStudent = async (residentId: string) => {
-    const target = residents.find((r) => r.id === residentId);
-    const relatedJournals = journals.filter(
-      (j) => j.residentId === residentId || (target?.journalId && j.id === target.journalId)
+    const target = residentsRef.current.find((r) => r.id === residentId);
+    const relatedJournals = journalsRef.current.filter(
+      (j) =>
+        j.residentId === residentId ||
+        (target?.journalId && j.id === target.journalId)
     );
-    await Promise.all([
-      deleteResident(residentId),
-      ...relatedJournals.map((j) => deleteJournal(j.id)),
+
+    for (const j of relatedJournals) {
+      pendingSaveMapRef.current.delete(j.id);
+    }
+    if (pendingSaveMapRef.current.size === 0 && saveTimerRef.current) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+      setSaveState('saved');
+    }
+
+    const { deletedJournalIds } = await deleteResidentCascade(residentId);
+    const removedIds = new Set([
+      ...relatedJournals.map((j) => j.id),
+      ...deletedJournalIds,
     ]);
 
-    setResidents((prev) => prev.filter((r) => r.id !== residentId));
-    const removedIds = new Set(relatedJournals.map((j) => j.id));
-    setJournals((prev) => prev.filter((j) => !removedIds.has(j.id)));
+    removeSyncBaselineKeys([
+      `resident:${residentId}`,
+      ...Array.from(removedIds).map((id) => `journal:${id}`),
+    ]);
+
+    const nextResidents = residentsRef.current.filter(
+      (r) => r.id !== residentId
+    );
+    const nextJournals = journalsRef.current.filter(
+      (j) => !removedIds.has(j.id)
+    );
+    residentsRef.current = nextResidents;
+    journalsRef.current = nextJournals;
+
+    setResidents(nextResidents);
+    setJournals(nextJournals);
     if (activeId && removedIds.has(activeId)) {
       setActiveId(null);
     }

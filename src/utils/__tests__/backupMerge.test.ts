@@ -4,6 +4,7 @@ import { beforeEach, describe, expect, it } from 'vitest';
 import { DESIGN_PALETTES } from '../../data/presets';
 import {
   clearAllDatabaseStores,
+  deleteGroupCascade,
   getAllBranches,
   getAllGroups,
   getAllJournals,
@@ -33,6 +34,7 @@ import {
   buildBackupZipFromPayload,
   createBackupZipBlob,
   inspectBackupFile,
+  removeSyncBaselineKeys,
   SYNC_BASELINE_STORAGE_KEY,
 } from '../backupService';
 import { createStudentJournal } from '../journalProgress';
@@ -469,5 +471,132 @@ describe('Task 50: Merge, updates-only, conflicts & safety rollback', () => {
     expect(
       journalsRolledBack.some((j) => j.id === incomingFix.journal.id)
     ).toBe(false);
+  });
+
+  it('7) удалённая группа не воскрешается из демо-данных и не вызывает ложный конфликт при импорте архива', async () => {
+    // 1. Первичный запуск: сидируются демо-группы (включая group-python-start с Дарьей и Егором)
+    const initialGroups = await getAllGroups();
+    const initialJournals = await getAllJournals();
+    expect(initialGroups.some((g) => g.id === 'group-python-start')).toBe(true);
+    expect(initialJournals.some((j) => j.id === 'journal-daria')).toBe(true);
+
+    // 2. Имитируем архив, созданный на другом компьютере (обновлённые Дарья и Егор)
+    const editedDaria: JournalDocument = {
+      ...initialJournals.find((j) => j.id === 'journal-daria')!,
+      updatedAt: '2026-12-14T12:51:00.000Z',
+    };
+    editedDaria.page2 = {
+      ...editedDaria.page2,
+      mentorNote: {
+        ...editedDaria.page2.mentorNote,
+        body: 'Обновлённое письмо для Дарьи из архива',
+      },
+    };
+    const editedEgor: JournalDocument = {
+      ...initialJournals.find((j) => j.id === 'journal-egor')!,
+      updatedAt: '2026-12-14T12:51:00.000Z',
+    };
+    editedEgor.page2 = {
+      ...editedEgor.page2,
+      mentorNote: {
+        ...editedEgor.page2.mentorNote,
+        body: 'Обновлённое письмо для Егора из архива',
+      },
+    };
+    const pythonGroup = initialGroups.find(
+      (g) => g.id === 'group-python-start'
+    )!;
+    const pythonResidents = (await getAllResidents()).filter(
+      (r) => r.groupId === 'group-python-start'
+    );
+
+    const { blob } = await buildBackupZipFromPayload(
+      {
+        version: 7,
+        exportedAt: '2026-12-14T12:51:00.000Z',
+        branches: await getAllBranches(),
+        groups: [pythonGroup],
+        residents: pythonResidents,
+        journals: [editedDaria, editedEgor],
+        moduleLibrary: [],
+        templates: [],
+        media: [],
+      },
+      { localStorage: {} }
+    );
+    const inspected = await inspectBackupFile(
+      new Uint8Array(await blob.arrayBuffer()),
+      'python-start-edited.zip'
+    );
+
+    // 3. Пользователь удаляет все группы на этом компьютере (включая group-python-start)
+    for (const grp of initialGroups) {
+      const { deletedResidentIds, deletedJournalIds } =
+        await deleteGroupCascade(grp.id);
+      removeSyncBaselineKeys([
+        `group:${grp.id}`,
+        ...deletedResidentIds.map((id) => `resident:${id}`),
+        ...deletedJournalIds.map((id) => `journal:${id}`),
+      ]);
+    }
+
+    // 4. После удаления база должна оставаться пустой — демо-группы не должны сидироваться заново
+    expect(await getAllGroups()).toHaveLength(0);
+    expect(await getAllResidents()).toHaveLength(0);
+    expect(await getAllJournals()).toHaveLength(0);
+
+    // 5. Импорт архива проходит без фантомных конфликтов и восстанавливает группу
+    const analysis = await analyzeBackupImport(inspected, 'merge');
+    expect(analysis.summary.conflictsCount).toBe(0);
+    expect(analysis.summary.newCounts.groups).toBe(1);
+    expect(analysis.summary.newCounts.journals).toBe(2);
+
+    await executeAnalyzedBackupImport(analysis, {});
+    const restoredJournals = await getAllJournals();
+    expect(
+      restoredJournals.find((j) => j.id === 'journal-daria')?.page2.mentorNote
+        .body
+    ).toBe('Обновлённое письмо для Дарьи из архива');
+  });
+
+  it('8) нетронутые стартовые журналы (Дарья Никитина) обновляются из нового архива без ложного конфликта', async () => {
+    const initialJournals = await getAllJournals();
+    const initialGroups = await getAllGroups();
+    const initialResidents = await getAllResidents();
+
+    const editedDaria: JournalDocument = {
+      ...initialJournals.find((j) => j.id === 'journal-daria')!,
+      updatedAt: '2026-12-14T12:51:00.000Z',
+    };
+    editedDaria.page2 = {
+      ...editedDaria.page2,
+      mentorNote: {
+        ...editedDaria.page2.mentorNote,
+        body: 'Новый отзыв с другого ПК',
+      },
+    };
+
+    const { blob } = await buildBackupZipFromPayload(
+      {
+        version: 7,
+        exportedAt: '2026-12-14T12:51:00.000Z',
+        branches: await getAllBranches(),
+        groups: initialGroups,
+        residents: initialResidents,
+        journals: [editedDaria],
+        moduleLibrary: [],
+        templates: [],
+        media: [],
+      },
+      { localStorage: {} }
+    );
+    const inspected = await inspectBackupFile(
+      new Uint8Array(await blob.arrayBuffer()),
+      'daria-update.zip'
+    );
+
+    const analysis = await analyzeBackupImport(inspected, 'merge');
+    expect(analysis.summary.conflictsCount).toBe(0);
+    expect(analysis.summary.updatedCounts.journals).toBe(1);
   });
 });
